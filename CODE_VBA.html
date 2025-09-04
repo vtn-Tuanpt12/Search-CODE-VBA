@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>VBA Code Finder</title>
+  <!-- TailwindCSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- highlight.js for code syntax -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/atom-one-light.min.css" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/languages/vbnet.min.js"></script>
+  <style>
+    .tag { @apply inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700 border border-slate-200; }
+    .btn { @apply inline-flex items-center gap-2 rounded-2xl px-3 py-2 text-sm font-medium shadow-sm border; }
+    .btn-primary { @apply bg-blue-600 text-white border-blue-600 hover:bg-blue-700; }
+    .btn-ghost { @apply bg-white text-slate-700 border-slate-200 hover:bg-slate-50; }
+    .card { @apply rounded-2xl border border-slate-200 shadow-sm bg-white; }
+    .input { @apply w-full rounded-xl border border-slate-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500; }
+    pre { max-height: 420px; overflow: auto; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800">
+  <div class="max-w-6xl mx-auto p-4 md:p-8">
+    <!-- Header -->
+    <header class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-6">
+      <div>
+        <h1 class="text-2xl md:text-3xl font-bold">🔎 VBA Code Finder</h1>
+        <p class="text-slate-600">Tra cứu, lọc & sao chép snippet VBA. Dữ liệu lưu tại <span class="font-semibold">LocalStorage</span> trên trình duyệt.</p>
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <button id="btnAdd" class="btn btn-primary">➕ Thêm snippet</button>
+        <button id="btnExport" class="btn btn-ghost">⬇️ Xuất JSON</button>
+        <label class="btn btn-ghost cursor-pointer">
+          ⬆️ Nhập JSON
+          <input id="fileImport" type="file" accept="application/json" class="hidden" />
+        </label>
+        <button id="btnReset" class="btn btn-ghost" title="Khôi phục bộ mẫu">🔄 Reset mẫu</button>
+      </div>
+    </header>
+
+    <!-- Search + Tag filter -->
+    <section class="mb-6 card p-4">
+      <div class="grid md:grid-cols-3 gap-4 items-start">
+        <div class="md:col-span-2">
+          <label class="text-sm font-medium">Tìm kiếm</label>
+          <input id="searchInput" class="input" placeholder="Nhập từ khoá tiêu đề/mô tả/nội dung..." />
+        </div>
+        <div>
+          <label class="text-sm font-medium">Sắp xếp</label>
+          <select id="sortSelect" class="input">
+            <option value="title-asc">Tiêu đề (A→Z)</option>
+            <option value="title-desc">Tiêu đề (Z→A)</option>
+            <option value="created-desc">Mới nhất</option>
+            <option value="created-asc">Cũ nhất</option>
+          </select>
+        </div>
+      </div>
+      <div class="mt-4">
+        <div class="flex flex-wrap gap-2" id="tagContainer"></div>
+      </div>
+    </section>
+
+    <!-- Results info -->
+    <div class="flex items-center justify-between mb-3">
+      <p id="resultCount" class="text-sm text-slate-600"></p>
+      <button id="btnClearFilters" class="text-sm text-blue-600 hover:underline">Xoá bộ lọc</button>
+    </div>
+
+    <!-- Snippets list -->
+    <section id="list" class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4"></section>
+  </div>
+
+  <!-- Add/Edit Modal -->
+  <dialog id="modal" class="rounded-2xl w-11/12 max-w-3xl border border-slate-200 shadow-xl">
+    <form method="dialog" class="p-0">
+      <div class="p-4 border-b flex items-center justify-between">
+        <h2 id="modalTitle" class="text-lg font-semibold">Thêm snippet</h2>
+        <button id="modalClose" class="btn btn-ghost">✖</button>
+      </div>
+      <div class="p-4 grid gap-3">
+        <div>
+          <label class="text-sm font-medium">Tiêu đề</label>
+          <input id="fTitle" class="input" required />
+        </div>
+        <div>
+          <label class="text-sm font-medium">Mô tả ngắn</label>
+          <input id="fDesc" class="input" />
+        </div>
+        <div>
+          <label class="text-sm font-medium">Tags (phân tách bằng dấu phẩy)</label>
+          <input id="fTags" class="input" placeholder="excel, string, array" />
+        </div>
+        <div>
+          <label class="text-sm font-medium">Code (VBA)</label>
+          <textarea id="fCode" class="input !h-56 font-mono" required></textarea>
+        </div>
+      </div>
+      <div class="p-4 border-t flex items-center justify-end gap-2">
+        <button id="btnDelete" class="btn btn-ghost hidden">🗑️ Xoá</button>
+        <button class="btn btn-ghost">Huỷ</button>
+        <button id="btnSave" class="btn btn-primary" value="default">Lưu</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script>
+    // ---------- Utilities ----------
+    const STORAGE_KEY = 'vbaSnippets_v1';
+    const byId = (id) => document.getElementById(id);
+
+    const uid = () => Math.random().toString(36).slice(2) + Date.now().toString(36);
+
+    function saveToStorage(data){
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    }
+    function loadFromStorage(){
+      try{ return JSON.parse(localStorage.getItem(STORAGE_KEY)) || null }catch(e){ return null }
+    }
+
+    function normalizeTags(input){
+      return input
+        .split(',')
+        .map(t => t.trim().toLowerCase())
+        .filter(Boolean)
+        .filter((v,i,a) => a.indexOf(v)===i);
+    }
+
+    // ---------- Seed data (you can edit) ----------
+    const seedSnippets = [
+      {
+        id: uid(),
+        title: 'Đọc ô, vòng lặp cơ bản',
+        desc: 'Ví dụ vòng lặp For và If trong VBA.',
+        tags: ['excel','beginner','loop'],
+        created: Date.now() - 1000*60*60*24*20,
+        code: `Sub BasicLoop()\n    Dim i As Long\n    For i = 1 To 10\n        If Cells(i, 1).Value = "OK" Then\n            Cells(i, 2).Value = "Passed"\n        End If\n    Next i\nEnd Sub`
+      },
+      {
+        id: uid(),
+        title: 'Tìm & thay thế trong Sheet',
+        desc: 'Find/Replace nhanh trong vùng dữ liệu.',
+        tags: ['excel','find','replace'],
+        created: Date.now() - 1000*60*60*24*10,
+        code: `Sub FindAndReplace()\n    With Cells\n        .Replace What:="foo", Replacement:="bar", LookAt:=xlPart, _\n                 SearchOrder:=xlByRows, MatchCase:=False\n    End With\nEnd Sub`
+      },
+      {
+        id: uid(),
+        title: 'Trích xuất cấu hình từ cột B sang nhiều cột (theo block #)',
+        desc: 'Quét cột B, gom theo khối # và đổ dữ liệu vào các cột E→J theo tiêu chí: interface, vlan-type dot1q, description, mpls l2vc (primary/secondary), traffic-policy.',
+        tags: ['excel','parsing','regex','network'],
+        created: Date.now() - 1000*60*60*24*5,
+        code: `Option Explicit\n' Quét cột B, nhóm theo dấu #, điền dữ liệu vào các cột E→J.\nSub ParseBlocksToColumns()\n    Dim ws As Worksheet: Set ws = ActiveSheet\n    Dim lastRow As Long: lastRow = ws.Cells(ws.Rows.Count, "B").End(xlUp).Row\n\n    Dim r As Long, outRow As Long: outRow = 2 ' bắt đầu ghi từ dòng 2\n    Dim block As Collection: Set block = New Collection\n\n    Application.ScreenUpdating = False\n    On Error GoTo SafeExit\n\n    For r = 1 To lastRow\n        Dim line As String: line = Trim$(CStr(ws.Cells(r, "B").Value))\n        If Len(line) = 0 Then GoTo ContinueFor\n\n        If Left$(line, 1) = "#" Then\n            If block.Count > 0 Then Call FlushBlock(ws, block, outRow): Set block = New Collection\n        Else\n            block.Add line\n        End If\nContinueFor:\n    Next r\n\n    If block.Count > 0 Then Call FlushBlock(ws, block, outRow)\n\nSafeExit:\n    Application.ScreenUpdating = True\nEnd Sub\n\nPrivate Sub FlushBlock(ByRef ws As Worksheet, ByRef block As Collection, ByRef outRow As Long)\n    Dim i As Long\n    Dim vInterface As String, vDot1q As String, vDesc As String\n    Dim vL2VCip As String, vL2VCid As String, vL2VCsec As String, vTraffic As String\n\n    For i = 1 To block.Count\n        Dim s As String: s = block(i)\n        If LCase$(Left$(s, 9)) = "interface" Then\n            vInterface = Trim$(Mid$(s, 10))\n        ElseIf InStr(1, LCase$(s), "vlan-type dot1q", vbTextCompare) > 0 Then\n            vDot1q = Trim$(Replace$(LCase$(s), "vlan-type dot1q", ""))\n        ElseIf LCase$(Left$(s, 11)) = "description" Then\n            vDesc = Trim$(Mid$(s, 12))\n        ElseIf InStr(1, LCase$(s), "mpls l2vc", vbTextCompare) > 0 Then\n            ' Lấy IP và ID\n            Dim ip As String, id As String\n            ip = RegexExtract(s, "(\\d+\\.\\d+\\.\\d+\\.\\d+)")\n            id = RegexExtract(s, ":(\\d+)")\n            If InStr(1, LCase$(s), "secondary", vbTextCompare) > 0 Then\n                If vL2VCsec <> "" Then vL2VCsec = vL2VCsec & "; "\n                vL2VCsec = vL2VCsec & ip & ":" & id\n            Else\n                vL2VCip = ip: vL2VCid = id\n            End If\n        ElseIf InStr(1, LCase$(s), "traffic-policy", vbTextCompare) > 0 Then\n            vTraffic = Trim$(Replace$(LCase$(s), "traffic-policy", ""))\n        End If\n    Next i\n\n    ' Ghi ra các cột E→J\n    With ws\n        .Cells(outRow, "E").Value = vInterface\n        .Cells(outRow, "F").Value = vDot1q\n        .Cells(outRow, "G").Value = vDesc\n        .Cells(outRow, "H").Value = IIf(vL2VCip <> "", vL2VCip & ":" & vL2VCid, "")\n        .Cells(outRow, "I").Value = vL2VCsec\n        .Cells(outRow, "J").Value = vTraffic\n    End With\n    outRow = outRow + 1\nEnd Sub\n\nPrivate Function RegexExtract(ByVal text As String, ByVal pattern As String) As String\n    ' Yêu cầu tham chiếu: Microsoft VBScript Regular Expressions 5.5\n    Dim re As Object: Set re = CreateObject("VBScript.RegExp")\n    With re\n        .Pattern = pattern\n        .Global = False\n        .IgnoreCase = True\n    End With\n    Dim m As Object\n    If re.test(text) Then\n        Set m = re.Execute(text)(0)\n        RegexExtract = m.SubMatches.Count > 0 And m.SubMatches(0) Or m.Value\n    Else\n        RegexExtract = ""\n    End If\nEnd Function`
+      },
+      {
+        id: uid(),
+        title: 'Sao chép vùng dữ liệu sang Workbook mới',
+        desc: 'Copy UsedRange sang file mới và lưu.',
+        tags: ['excel','workbook','file'],
+        created: Date.now() - 1000*60*60*24*2,
+        code: `Sub ExportUsedRange()\n    Dim wb As Workbook, wbNew As Workbook\n    Set wb = ActiveWorkbook\n    Set wbNew = Workbooks.Add\n    wb.Sheets(1).UsedRange.Copy wbNew.Sheets(1).Range("A1")\n    Application.DisplayAlerts = False\n    wbNew.SaveAs ThisWorkbook.Path & "\\export.xlsx"\n    Application.DisplayAlerts = True\nEnd Sub`
+      }
+    ];
+
+    // ---------- State ----------
+    let snippets = loadFromStorage() || seedSnippets;
+    saveToStorage(snippets);
+
+    let filter = { q: '', tags: new Set(), sort: 'title-asc' };
+    let editId = null; // for modal edit
+
+    // ---------- Rendering ----------
+    function render(){
+      // Build tag cloud
+      const allTags = Array.from(new Set(snippets.flatMap(s => s.tags))).sort();
+      const tagContainer = byId('tagContainer');
+      tagContainer.innerHTML = '';
+      allTags.forEach(t => {
+        const active = filter.tags.has(t);
+        const btn = document.createElement('button');
+        btn.className = `tag ${active ? 'ring-2 ring-blue-500' : ''}`;
+        btn.textContent = t;
+        btn.onclick = () => { toggleTag(t); };
+        tagContainer.appendChild(btn);
+      });
+
+      // Filter
+      const query = filter.q.trim().toLowerCase();
+      let data = snippets.filter(s => {
+        const inTags = filter.tags.size ? s.tags.some(t=>filter.tags.has(t)) : true;
+        if(!inTags) return false;
+        if(!query) return true;
+        return (
+          s.title.toLowerCase().includes(query) ||
+          (s.desc||'').toLowerCase().includes(query) ||
+          s.code.toLowerCase().includes(query)
+        );
+      });
+
+      // Sort
+      switch(filter.sort){
+        case 'title-asc': data.sort((a,b)=>a.title.localeCompare(b.title)); break;
+        case 'title-desc': data.sort((a,b)=>b.title.localeCompare(a.title)); break;
+        case 'created-desc': data.sort((a,b)=>b.created - a.created); break;
+        case 'created-asc': data.sort((a,b)=>a.created - b.created); break;
+      }
+
+      // Count
+      byId('resultCount').textContent = `${data.length} snippet`; 
+
+      // Render cards
+      const list = byId('list');
+      list.innerHTML = '';
+      if(!data.length){
+        list.innerHTML = `<div class="col-span-full text-center text-slate-500">Không có kết quả.</div>`;
+        return;
+      }
+
+      data.forEach(s => {
+        const card = document.createElement('article');
+        card.className = 'card p-4 flex flex-col gap-3';
+        card.innerHTML = `
+          <div class="flex items-start justify-between gap-3">
+            <div>
+              <h3 class="font-semibold text-lg">${escapeHtml(s.title)}</h3>
+              <p class="text-sm text-slate-600">${escapeHtml(s.desc || '')}</p>
+            </div>
+            <div class="flex gap-2 shrink-0">
+              <button class="btn btn-ghost" title="Sửa" data-action="edit">✏️</button>
+              <button class="btn btn-ghost" title="Sao chép" data-action="copy">📋</button>
+            </div>
+          </div>
+          <div class="flex flex-wrap gap-2">${s.tags.map(t=>`<span class="tag">${escapeHtml(t)}</span>`).join('')}</div>
+          <pre><code class="language-vbnet">${escapeHtml(s.code)}</code></pre>
+        `;
+        // button actions
+        card.querySelector('[data-action="copy"]').onclick = () => doCopy(s.code);
+        card.querySelector('[data-action="edit"]').onclick = () => openEditModal(s.id);
+        list.appendChild(card);
+      });
+
+      // re-highlight
+      document.querySelectorAll('pre code').forEach(el => hljs.highlightElement(el));
+    }
+
+    function escapeHtml(str){
+      return String(str).replace(/[&<>\"']/g, s => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;','\'':'&#39;'}[s]));
+    }
+
+    function doCopy(text){
+      navigator.clipboard.writeText(text).then(()=>{
+        toast('Đã sao chép vào Clipboard');
+      },()=>{
+        alert('Không thể sao chép.');
+      });
+    }
+
+    function toast(msg){
+      const el = document.createElement('div');
+      el.textContent = msg;
+      el.className = 'fixed bottom-4 left-1/2 -translate-x-1/2 bg-slate-900 text-white px-4 py-2 rounded-xl shadow-lg';
+      document.body.appendChild(el);
+      setTimeout(()=>el.remove(), 1800);
+    }
+
+    // ---------- Filters ----------
+    function toggleTag(t){
+      if(filter.tags.has(t)) filter.tags.delete(t); else filter.tags.add(t);
+      render();
+    }
+
+    byId('searchInput').addEventListener('input', (e)=>{ filter.q = e.target.value; render(); });
+    byId('sortSelect').addEventListener('change', (e)=>{ filter.sort = e.target.value; render(); });
+    byId('btnClearFilters').addEventListener('click', ()=>{ filter = { q:'', tags:new Set(), sort:'title-asc' }; byId('searchInput').value=''; byId('sortSelect').value='title-asc'; render(); });
+
+    // ---------- Modal Add/Edit ----------
+    const modal = byId('modal');
+    const fTitle = byId('fTitle');
+    const fDesc = byId('fDesc');
+    const fTags = byId('fTags');
+    const fCode = byId('fCode');
+    const btnDelete = byId('btnDelete');
+
+    function openAddModal(){
+      editId = null;
+      byId('modalTitle').textContent = 'Thêm snippet';
+      fTitle.value = ''; fDesc.value=''; fTags.value=''; fCode.value='';
+      btnDelete.classList.add('hidden');
+      modal.showModal();
+    }
+    function openEditModal(id){
+      const s = snippets.find(x=>x.id===id); if(!s) return;
+      editId = id;
+      byId('modalTitle').textContent = 'Sửa snippet';
+      fTitle.value = s.title; fDesc.value = s.desc||''; fTags.value = s.tags.join(', '); fCode.value = s.code;
+      btnDelete.classList.remove('hidden');
+      modal.showModal();
+    }
+
+    byId('btnAdd').onclick = openAddModal;
+    byId('modalClose').onclick = ()=> modal.close();
+
+    byId('btnSave').onclick = (e)=>{
+      e.preventDefault();
+      const obj = {
+        id: editId || uid(),
+        title: fTitle.value.trim() || 'Untitled',
+        desc: fDesc.value.trim(),
+        tags: normalizeTags(fTags.value),
+        code: fCode.value, 
+        created: editId ? (snippets.find(s=>s.id===editId)?.created || Date.now()) : Date.now()
+      };
+      if(editId){
+        snippets = snippets.map(s => s.id===editId ? obj : s);
+      } else {
+        snippets = [obj, ...snippets];
+      }
+      saveToStorage(snippets);
+      modal.close();
+      render();
+    };
+
+    btnDelete.onclick = (e)=>{
+      e.preventDefault();
+      if(!editId) return;
+      if(confirm('Xoá snippet này?')){
+        snippets = snippets.filter(s=>s.id!==editId);
+        saveToStorage(snippets);
+        modal.close();
+        render();
+      }
+    };
+
+    // ---------- Import / Export / Reset ----------
+    byId('btnExport').onclick = ()=>{
+      const blob = new Blob([JSON.stringify(snippets, null, 2)], {type:'application/json'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = 'vba-snippets.json'; a.click();
+      URL.revokeObjectURL(url);
+    };
+
+    byId('fileImport').addEventListener('change', async (e)=>{
+      const file = e.target.files[0]; if(!file) return;
+      const text = await file.text();
+      try{
+        const data = JSON.parse(text);
+        if(!Array.isArray(data)) throw new Error('JSON không hợp lệ');
+        // basic shape check
+        data.forEach(x=>{ x.id = x.id || uid(); x.created = x.created || Date.now(); x.tags = Array.isArray(x.tags)?x.tags:[]; });
+        snippets = data;
+        saveToStorage(snippets);
+        render();
+        toast('Đã nhập JSON');
+      }catch(err){
+        alert('Lỗi import: ' + err.message);
+      }
+      e.target.value = '';
+    });
+
+    byId('btnReset').onclick = ()=>{
+      if(confirm('Khôi phục bộ mẫu ban đầu? Toàn bộ dữ liệu hiện tại sẽ mất.')){
+        snippets = seedSnippets.map(s=>({ ...s, id: uid(), created: Date.now() }));
+        saveToStorage(snippets);
+        render();
+      }
+    };
+
+    // ---------- Init ----------
+    render();
+  </script>
+</body>
+</html>
